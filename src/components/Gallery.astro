@@ -2,8 +2,12 @@
 import type { ImageMetadata } from "astro"
 import { getImage } from "astro:assets"
 import exifr from "exifr"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import GalleryViewer from "./GalleryViewer"
+
+const BACKBLAZE_BASE_URL =
+  "https://s3.us-west-001.backblazeb2.com/cbcampbell-com"
 
 type Props = {
   galleryFolder: string
@@ -19,10 +23,6 @@ const imageModules = import.meta.glob<{ default: ImageMetadata }>(
   "../assets/sync/**/*.{jpg,jpeg,png}",
   { eager: true },
 )
-const avifModules = import.meta.glob<{ default: ImageMetadata }>(
-  "../assets/sync/**/*.avif",
-  { eager: true },
-)
 
 const decodeUtf8 = (value: string): string =>
   typeof value === "string"
@@ -36,10 +36,10 @@ const galleryImages = await Promise.all(
     .map(async ([path, mod]) => {
       // const filename = path.split("/").pop() || title
 
+      const filePath = join(process.cwd(), "src/components", path)
       let caption: string | undefined
       let year: string | undefined
       try {
-        const filePath = join(process.cwd(), "src/components", path)
         const exif = await exifr.parse(filePath, { iptc: true, chunked: false })
         caption = exif?.ImageDescription || exif?.Description
         year = decodeUtf8(exif?.Sublocation ?? "")?.replace("-", "–")
@@ -50,22 +50,29 @@ const galleryImages = await Promise.all(
 
       const thumbnail = await getImage({
         src: mod.default,
-        width: Math.min(mod.default.width, 1280),
+        width: Math.min(mod.default.width, 960),
         sizes: gallerySizes,
-        widths: [64, 128, 192, 320, 640, 960, 1280],
+        widths: [128, 320, 640, 960],
       })
-      const fullImage =
-        avifModules[path.replace(/\.(jpg|jpeg|png)$/, ".avif")]?.default ??
-        mod.default
+
+      const syncKey = path.replace(/^\.\.\/assets\/sync\//, "")
+      const avifFilePath = filePath.replace(/\.(jpg|jpeg|png)$/, ".avif")
+      const fullKey = existsSync(avifFilePath)
+        ? syncKey.replace(/\.(jpg|jpeg|png)$/, ".avif")
+        : syncKey
+      const fullSrc = `${BACKBLAZE_BASE_URL}/${fullKey
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/")}`
 
       return {
-        src: fullImage.src,
+        src: fullSrc,
         thumbnail: thumbnail.src,
         srcSet: thumbnail.srcSet.attribute,
         width: mod.default.width,
         height: mod.default.height,
-        fullWidth: fullImage.width,
-        fullHeight: fullImage.height,
+        fullWidth: mod.default.width,
+        fullHeight: mod.default.height,
         alt,
         caption,
         year,
